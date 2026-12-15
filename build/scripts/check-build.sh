@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
 
+# Managed by componentized/build and synced into each repository by `make update-build`. Change it
+# in https://github.com/componentized/build, `make check-build` fails when a copy is changed.
+
 # Check the files synced from componentized/build are unchanged since build/scripts/update-build.sh
 # synced them, the version in build/VERSION.
 #
 #   build/scripts/check-build.sh
 #
-# Fails when a synced file was changed or removed, or a file was added to build/. A change to the
-# build belongs in componentized/build, released and synced to each repository, rather than here.
+# Fails when a synced file was changed or removed, a file was added to build/, or the entries of the
+# synced workflows in .github/workflows/actions.lock, when the repository has one, differ from
+# build/actions.lock. A change to the build belongs in componentized/build, released and synced to
+# each repository, rather than here.
 # The current version the repository keeps in a synced file, the default of the bump-version
 # workflow, is its own, and may change.
 
@@ -58,6 +63,19 @@ while read -r path; do
             ;;
     esac
 done < <(find build -type f | sort)
+
+# the lockfile entries of the synced workflows, and of the dependencies they use, are the build's,
+# those of the repository's own workflows are its own. A repository without a lockfile doesn't lock
+# its workflows.
+lockfile=.github/workflows/actions.lock
+if [[ -f build/actions.lock && -f "$lockfile" ]]; then
+    if ! cut -d ' ' -f 3- build/MANIFEST | grep -E '^\.github/workflows/[^/]+\.ya?ml$' \
+        | xargs build/scripts/actions-lock.pl extract "$lockfile" | grep -v '^#' \
+        | cmp -s - <(grep -v '^#' build/actions.lock); then
+        echo "${lockfile}: the entries of the synced workflows differ from build/actions.lock"
+        status=1
+    fi
+fi
 
 if [[ "$status" != 0 ]]; then
     echo "the build differs from componentized/build ${version}. Make the change in componentized/build and update to its release, or run \`make update-build BUILD_VERSION=${version}\` to undo it." >&2
