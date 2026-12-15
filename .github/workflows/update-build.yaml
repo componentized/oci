@@ -1,3 +1,6 @@
+# Managed by componentized/build and synced into each repository by `make update-build`. Change it
+# in https://github.com/componentized/build, `make check-build` fails when a copy is changed.
+
 name: Update build
 
 on:
@@ -7,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: The release of componentized/build to update to, e.g. v0.2.0. Empty updates to the latest release.
+        description: The release of componentized/build to update to, e.g. v0.2.0, or a branch, tag, commit or ref, e.g. main. Empty updates to the latest release, unless the build is of a newer commit.
         required: false
         type: string
 
@@ -32,28 +35,29 @@ jobs:
         env:
           CLIENT_ID: ${{ secrets.CUSTODIAN_CLIENT_ID }}
           PRIVATE_KEY: ${{ secrets.CUSTODIAN_PRIVATE_KEY }}
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - name: Find release
+      - name: Update build
+        # the script finds the version, the latest release unless the build is of a newer commit, and
+        # records it in build/VERSION, a commit for a branch or ref
         id: release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ inputs.version }}
         run: |
-          if [ -z "${VERSION}" ] ; then
-            VERSION=$( gh api repos/componentized/build/releases/latest --jq .tag_name )
-          fi
           current=$( cat build/VERSION )
+          build/scripts/update-build.sh "${VERSION}"
+          version=$( cat build/VERSION )
           echo "current=${current}" >> "${GITHUB_OUTPUT}"
-          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
-          if [ "${VERSION}" = "${current}" ] ; then
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          if [ "${version}" = "${current}" ] ; then
             echo "the build is already componentized/build ${current}"
           fi
       - name: Create custodian app token
         if: steps.release.outputs.version != steps.release.outputs.current
         id: app-token
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@v3.4.0
         with:
           client-id: ${{ secrets.CUSTODIAN_CLIENT_ID }}
           private-key: ${{ secrets.CUSTODIAN_PRIVATE_KEY }}
@@ -63,12 +67,6 @@ jobs:
           # the build includes workflow files
           permission-workflows: write
           permission-pull-requests: write
-      - name: Update build
-        if: steps.release.outputs.version != steps.release.outputs.current
-        run: build/scripts/update-build.sh "${VERSION}"
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ steps.release.outputs.version }}
       - name: Open pull request
         if: steps.release.outputs.version != steps.release.outputs.current
         # the commit is created with the REST API, as the app's token can't push
@@ -95,7 +93,12 @@ jobs:
           echo "pushed ${commit} to ${branch}"
 
           {
-            echo "Updates the build synced from [componentized/build](https://github.com/componentized/build) from ${CURRENT_VERSION} to ${VERSION}, see the [release notes](https://github.com/componentized/build/releases/tag/${VERSION})."
+            if [[ "${VERSION}" =~ ^v[0-9] ]] ; then
+              notes="see the [release notes](https://github.com/componentized/build/releases/tag/${VERSION})"
+            else
+              notes="a commit rather than a release, see the [changes](https://github.com/componentized/build/compare/${CURRENT_VERSION}...${VERSION})"
+            fi
+            echo "Updates the build synced from [componentized/build](https://github.com/componentized/build) from ${CURRENT_VERSION} to ${VERSION}, ${notes}."
             echo
             echo '```'
             git diff --cached --stat "${base}"

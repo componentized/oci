@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 
+# Managed by componentized/build and synced into each repository by `make update-build`. Change it
+# in https://github.com/componentized/build, `make check-build` fails when a copy is changed.
+
 # Generate the CycloneDX SBOM of a component the build makes, or of the interface, from how it's made.
 #
 #   build/scripts/sbom.sh cargo <wasm> <out> <package sbom> <target>  a component built with cargo
@@ -45,8 +48,7 @@
 # WASI_SDK_PATH           the wasi-sdk a wasm32-wasip3 component is linked with, see build/tools.mk
 # WASI_LIBC_VERSION       the wasi-libc a wasm32-wasip3 component links when built from source, a
 #                         commit or tag, empty for the wasi-sdk sysroot's
-# WASI_LIBC_WASI_VERSION  the WASI 0.3 version the wasi-libc built from WASI_LIBC_VERSION was rewritten
-#                         to import
+# WASI_LIBC_WASI_VERSION  the WASI 0.3 version the wasi-libc was rewritten to import, empty if not
 
 set -euo pipefail
 
@@ -116,10 +118,11 @@ case "$kind" in
                     pedigree: (if $wasi != "" then {notes: "its WASI 0.3 bindings rewritten to import WASI \($wasi)"} else null end)
                 } | del(..|nulls)')
             else
-                wasi_libc=$(jq -n --arg version "$(sed -n 's/^wasi-libc: //p' "${WASI_SDK_PATH}/VERSION")" --arg sdk "$sdk_version" '{
+                wasi_libc=$(jq -n --arg version "$(sed -n 's/^wasi-libc: //p' "${WASI_SDK_PATH}/VERSION")" --arg wasi "${WASI_LIBC_WASI_VERSION:-}" --arg sdk "$sdk_version" '{
                     version: $version,
-                    description: "the experimental-coop-threads sysroot of wasi-sdk \($sdk)"
-                }')
+                    description: "the sysroot of wasi-sdk \($sdk)",
+                    pedigree: (if $wasi != "" then {notes: "its WASI 0.3 bindings rewritten to import WASI \($wasi)"} else null end)
+                } | del(..|nulls)')
             fi
         elif [[ "$target" == wasm32-wasi* ]]; then
             wasi_libc=$(jq -n --arg target "$target" --arg release "$rust_release" '{
@@ -320,8 +323,10 @@ case "$kind" in
         ;;
     interface)
         lock="${1:?the wkg.lock is undefined}"
-        # each version of each package in wkg.lock, a line of its name, registry, version and digest
-        packages=$(awk '
+        # each version of each package in wkg.lock, a line of its name, registry, version and digest. A
+        # missing lock has no packages, e.g. an interface without dependencies.
+        packages=""
+        [[ -f "$lock" ]] && packages=$(awk '
             /^\[\[packages\]\]/ { name = ""; registry = "" }
             /^name = / { gsub(/"/, "", $3); name = $3 }
             /^registry = / { gsub(/"/, "", $3); registry = $3 }

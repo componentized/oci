@@ -1,3 +1,6 @@
+# Managed by componentized/build and synced into each repository by `make update-build`. Change it
+# in https://github.com/componentized/build, `make check-build` fails when a copy is changed.
+
 TOOLS_DIR := target/tools/$(shell rustc --print host-tuple)
 # absolute, tools also run from other directories, e.g. `cd components && wkg fetch`
 TOOLS_BIN := $(abspath $(TOOLS_DIR))/bin
@@ -40,8 +43,6 @@ endif
 # the toolchain file overrides the default
 RUST_TOOLCHAIN := $(shell sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml 2> /dev/null)
 
-# cargo binstall downloads prebuilt binaries, without it the tools are built with cargo install
-CARGO_INSTALL := $(if $(shell command -v cargo-binstall 2> /dev/null),cargo binstall --no-confirm --disable-telemetry,cargo install)
 
 .PHONY: clean-tools ## Remove the installed tools, installed again by `make tools`
 clean-tools:
@@ -92,10 +93,19 @@ tools: $(foreach name,$(sort $(TOOLS) $(LOCAL_TOOLS)),$(call tool,$(name)))
 tools-path:
 	@echo $(TOOLS_BIN)
 
+# installed first, it installs the others. The binary of the release for the host, see
+# build/scripts/install-cargo-binstall.sh, or else, for a host without one, built with cargo install.
+$(call tool,cargo-binstall): build/scripts/install-cargo-binstall.sh
+	build/scripts/install-cargo-binstall.sh $(call tool_version,cargo-binstall) $(abspath $(TOOLS_DIR)) $(notdir $(TOOLS_DIR)) \
+		|| cargo $(if $(RUST_TOOLCHAIN),+$(RUST_TOOLCHAIN)) install --locked --root $(TOOLS_DIR) --version $(call tool_version,cargo-binstall) cargo-binstall
+	@mkdir -p $(@D)
+	@rm -f $(@D)/cargo-binstall@*
+	@touch $@
+
 define INSTALL_TOOL
 
-$(call tool,$1):
-	$(CARGO_INSTALL) --locked --root $(TOOLS_DIR) --version $(call tool_version,$1) $1
+$(call tool,$1): | $(call tool,cargo-binstall)
+	$(CARGO_BINSTALL) --no-confirm --disable-telemetry --locked --root $(TOOLS_DIR) --version $(call tool_version,$1) $1
 	@mkdir -p $$(@D)
 	@# only the installed version has a stamp, so going back to a previous version installs it again
 	@rm -f $$(@D)/$1@*
@@ -103,7 +113,7 @@ $(call tool,$1):
 
 endef
 
-$(foreach name,$(filter-out $(LOCAL_TOOLS),$(TOOLS)),$(eval $(call INSTALL_TOOL,$(name))))
+$(foreach name,$(filter-out cargo-binstall $(LOCAL_TOOLS),$(TOOLS)),$(eval $(call INSTALL_TOOL,$(name))))
 
 define INSTALL_LOCAL_TOOL
 
@@ -148,7 +158,7 @@ ifneq ($(filter wasm32-wasip3,$(COMPONENT_TARGETS)),)
 
 # wasi-sdk, for its experimental sysroot with a wasi-libc built for component model cooperative
 # threads, see build/components.mk. Installed with the tools, set WASI_SDK_PATH to use an existing install.
-WASI_SDK_VERSION := 34.0
+WASI_SDK_VERSION := 35.0
 WASI_SDK_HOST := $(or $(word 2,$(subst :, ,$(filter $(shell rustc --print host-tuple):%,aarch64-apple-darwin:arm64-macos x86_64-apple-darwin:x86_64-macos aarch64-unknown-linux-gnu:arm64-linux x86_64-unknown-linux-gnu:x86_64-linux))),unsupported-host)
 WASI_SDK_DIR := $(abspath $(TOOLS_DIR))/wasi-sdk-$(WASI_SDK_VERSION)
 WASI_SDK_PATH ?= $(WASI_SDK_DIR)
@@ -166,17 +176,41 @@ $(WASI_SDK):
 # experimental sysroot, for fixes not yet in a wasi-sdk release, e.g. `WASI_LIBC_VERSION :=
 # f6e9006376e6f8e8f91ab84fc956be4e345588bc` for WebAssembly/wasi-libc#884. Empty uses wasi-sdk's.
 WASI_LIBC_VERSION ?=
-# the WASI 0.3 version the wasi-libc built from WASI_LIBC_VERSION imports, in place of the one it's
-# generated for, e.g. `0.3.0` to match the WIT of the components. The WIT of the patch releases of
-# WASI 0.3 is the same but for docs, only the versions in the generated bindings are replaced.
-# Empty keeps wasi-libc's.
+# the WASI 0.3 version the wasi-libc imports, in place of the one it's generated for, e.g. `0.3.0`
+# to match the WIT of the components, for wasi-sdk's sysroot or the wasi-libc built from
+# WASI_LIBC_VERSION. The WIT of the patch releases of WASI 0.3 is the same but for docs, only the
+# versions in the generated bindings are replaced. Empty keeps wasi-libc's.
 WASI_LIBC_WASI_VERSION ?=
 
 ifeq ($(WASI_LIBC_VERSION),)
+ifeq ($(WASI_LIBC_WASI_VERSION),)
 
-WASI_SYSROOT := $(WASI_SDK_PATH)/share/wasi-sysroot/experimental-coop-threads
+WASI_SYSROOT := $(WASI_SDK_PATH)/share/wasi-sysroot
 WASI_LIBC :=
 
+else
+
+# a copy of wasi-sdk's sysroot, the WASI 0.3 version its wasi-libc imports replaced
+WASI_LIBC_BUILD := wasi-sdk-$(WASI_SDK_VERSION)-wasi-$(WASI_LIBC_WASI_VERSION)
+WASI_SYSROOT := $(abspath $(TOOLS_DIR))/wasi-sysroot-$(WASI_LIBC_BUILD)
+WASI_LIBC := $(TOOLS_DIR)/.installed/wasi-libc@$(WASI_LIBC_BUILD)
+
+tools: $(WASI_LIBC)
+
+# the version replaced is the one of the generated header, the objects and archives are binary, a
+# version of the same length keeps them valid
+$(WASI_LIBC): | $(WASI_SDK)
+	@rm -rf $(WASI_SYSROOT)
+	@mkdir -p $(@D)
+	@cp -R $(WASI_SDK_PATH)/share/wasi-sysroot $(WASI_SYSROOT)
+	@from=$$(sed -n 's/^.*`wasi:cli\/environment@\([^`]*\)`.*$$/\1/p' $(WASI_SYSROOT)/include/wasm32-wasip3/wasi/__generated_wasip3.h | head -1); \
+		to=$(WASI_LIBC_WASI_VERSION); \
+		if [ -z "$$from" ] || [ $${#from} -ne $${#to} ]; then echo "can't replace WASI $$from of wasi-libc with $$to" >&2; exit 1; fi; \
+		grep -rlaF "@$$from" $(WASI_SYSROOT) | xargs perl -0777 -pi -e "s/\@\Q$$from\E/\@$$to/g"
+	@rm -f $(@D)/wasi-libc@*
+	@touch $@
+
+endif
 else
 
 WASI_LIBC_BUILD := $(WASI_LIBC_VERSION)$(if $(WASI_LIBC_WASI_VERSION),-wasi-$(WASI_LIBC_WASI_VERSION))

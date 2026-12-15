@@ -1,6 +1,12 @@
+# Managed by componentized/build and synced into each repository by `make update-build`. Change it
+# in https://github.com/componentized/build, `make check-build` fails when a copy is changed.
+
 # generates target/tools/local.mk from `cargo metadata --no-deps` of the workspace, for the packages
 # named in $tools, LOCAL_TOOLS, see build/tools.mk
-.workspace_root as $root
+# cargo's paths with `/`, on windows they're separated by `\`, which the shell would take as escapes
+def slash: gsub("\\\\"; "/");
+(.workspace_root |= slash | .packages[] |= (.manifest_path |= slash | .targets[].src_path |= slash))
+| .workspace_root as $root
 | (.packages | map({key: .name, value: .}) | from_entries) as $packages
 | def relative: if . == $root then "." else ltrimstr($root + "/") end;
   def dir: sub("/[^/]*$"; "");

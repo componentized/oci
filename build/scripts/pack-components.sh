@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 
+# Managed by componentized/build and synced into each repository by `make update-build`. Change it
+# in https://github.com/componentized/build, `make check-build` fails when a copy is changed.
+
 # Pack the components with an SBOM for each, the SBOM it's published with when it is, into a tar, e.g.
 # the components.tar of a release.
 #
@@ -14,7 +17,7 @@
 #     published SBOM, it's the same file, e.g. defaults.debug.wasm's is defaults.wasm's
 #   - otherwise the SBOM of the build, for a file that isn't published, e.g. a component pulled with
 #     wkg, whose SBOM is the one it's published with where cosign verifies it, see
-#     build/scripts/sbom.sh, or an internal- or test- component
+#     build/scripts/sbom.sh, or an internal component
 #
 # The components directory isn't changed, the tar is packed from a copy of it.
 

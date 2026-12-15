@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 
+# Managed by componentized/build and synced into each repository by `make update-build`. Change it
+# in https://github.com/componentized/build, `make check-build` fails when a copy is changed.
+
 # Generate the CycloneDX SBOM of each package of the cargo workspace, built for a target, with
 # cargo-cyclonedx.
 #
@@ -33,7 +36,7 @@ name=".sbom-${target}"
 # the name and directory of each package of the workspace
 packages=$(
     cargo metadata --no-deps --format-version 1 \
-        | jq -r '.workspace_members as $members | .packages[] | select(.id | IN($members[])) | "\(.name)\t\(.manifest_path | rtrimstr("/Cargo.toml"))"'
+        | jq -r '.workspace_members as $members | .packages[] | select(.id | IN($members[])) | "\(.name)\t\(.manifest_path | gsub("\\\\"; "/") | rtrimstr("/Cargo.toml"))"'
 )
 
 # remove what's left beside the packages' Cargo.toml when generating fails
